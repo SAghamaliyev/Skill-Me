@@ -13,37 +13,26 @@ public:
         MISSING_VALUE, MISSING_KEY, EMPTY_FIELDS, DUPLICATE_KEY
     };
 
-    bool saveTable(const std::string& path) const;
-    bool loadTable(const std::string& path);
+    bool saveTable(std::string path);
+    bool loadTable(std::string path);
 
-    CommandResult processCommand(const std::string& userInput);
+    CommandResult processCommand(std::string userInput);
 
 private:
     using Record = std::map<std::string, std::string>;
-    using IndexList = std::vector<std::size_t>;
-
-    enum class CommandType { INSERT, SELECT_ALL, SELECT_WHERE, UPDATE_WHERE, DELETE_WHERE, HELP, QUIT };
-
-    struct Command {
-        CommandType type = CommandType::HELP;
-        Record conditions;
-        Record fields;
-    };
 
     std::vector<Record> m_records;
 
-    CommandResult parseCommand(std::istringstream& stream, Command& command) const;
-    CommandResult parseField(const std::string& token, Record& fields) const;
+    CommandResult parseField(std::string& token, Record& fields);
     CommandResult parseFields(std::istringstream& stream, Record& fields,
-                              bool requireAnd, bool stopAtSet = false) const;
-    CommandResult executeCommand(const Command& command);
+                              bool requireAnd, bool stopAtSet = false);
 
-    IndexList findMatchingIndexes(const Record& conditions) const;
-    void insertRecord(const Record& record);
-    void selectAll() const;
-    void selectWhere(const Record& conditions) const;
-    void updateWhere(const Record& conditions, const Record& changes);
-    void deleteWhere(const Record& conditions);
-    void printRecords(const IndexList& indexes) const;
-    void help() const;
+    bool matches(Record& record, Record& conditions);
+    std::vector<std::size_t> findMatchingIndexes(Record& conditions);
+    void selectAll();
+    void selectWhere(Record& conditions);
+    void updateWhere(Record& conditions, Record& changes);
+    void deleteWhere(Record& conditions);
+    void printRecords(std::vector<std::size_t>& indexes);
+    void help();
 };

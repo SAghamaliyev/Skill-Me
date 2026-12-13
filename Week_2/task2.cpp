@@ -3,7 +3,6 @@
 #include <iostream>
 #include <iomanip>
 #include <algorithm>
-#include <numeric>
 #include <fstream>
 #include <utility>
 #include <cstdio>
@@ -16,83 +15,88 @@
 
 using namespace std;
 
-Database::CommandResult Database::processCommand(const string& userInput) {
+Database::CommandResult Database::processCommand(string userInput) {
     istringstream stream(userInput);
-    Command command;
+    string command;
+    string token;
+    stream >> command;
 
-    CommandResult result = parseCommand(stream, command);
-    if (result != CommandResult::SUCCESS) {
+    if (command == "INSERT") {
+        Record fields;
+        CommandResult result = parseFields(stream, fields, false);
+        if (result == CommandResult::SUCCESS) {
+            m_records.push_back(fields);
+        }
         return result;
     }
 
-    return executeCommand(command);
-}
-
-Database::CommandResult Database::parseCommand(istringstream& stream, Command& command) const {
-    string token;
-    if (!(stream >> token)) {
+    if (command == "SELECT") {
+        stream >> token;
+        if (token == "ALL") {
+            if (stream >> token) {
+                return CommandResult::UNKNOWN_COMMAND;
+            }
+            selectAll();
+            return CommandResult::SUCCESS;
+        }
+        if (token == "WHERE") {
+            Record conditions;
+            CommandResult result = parseFields(stream, conditions, true);
+            if (result == CommandResult::SUCCESS) {
+                selectWhere(conditions);
+            }
+            return result;
+        }
         return CommandResult::UNKNOWN_COMMAND;
     }
 
-    if (token == "INSERT") {
-        command.type = CommandType::INSERT;
-        return parseFields(stream, command.fields, false);
-    }
-    else if (token == "SELECT") {
-        if (!(stream >> token)) {
-            return CommandResult::UNKNOWN_COMMAND;
-        }
-
-        if (token == "ALL") {
-            command.type = CommandType::SELECT_ALL;
-        }
-        else if (token == "WHERE") {
-            command.type = CommandType::SELECT_WHERE;
-            return parseFields(stream, command.conditions, true);
-        }
-        else {
-            return CommandResult::UNKNOWN_COMMAND;
-        }
-    }
-    else if (token == "UPDATE") {
+    if (command == "UPDATE") {
         if (!(stream >> token) || token != "WHERE") {
             return CommandResult::UNKNOWN_COMMAND;
         }
 
-        command.type = CommandType::UPDATE_WHERE;
-        CommandResult result = parseFields(stream, command.conditions, true, true);
+        Record conditions;
+        CommandResult result = parseFields(stream, conditions, true, true);
         if (result != CommandResult::SUCCESS) {
             return result;
         }
 
-        return parseFields(stream, command.fields, true);
+        Record changes;
+        result = parseFields(stream, changes, true);
+        if (result == CommandResult::SUCCESS) {
+            updateWhere(conditions, changes);
+        }
+        return result;
     }
-    else if (token == "DELETE") {
+
+    if (command == "DELETE") {
         if (!(stream >> token) || token != "WHERE") {
             return CommandResult::UNKNOWN_COMMAND;
         }
-        command.type = CommandType::DELETE_WHERE;
-        return parseFields(stream, command.conditions, true);
-    }
-    else if (token == "HELP") {
-        command.type = CommandType::HELP;
-    }
-    else if (token == "QUIT") {
-        command.type = CommandType::QUIT;
-    }
-    else {
-        return CommandResult::UNKNOWN_COMMAND;
+
+        Record conditions;
+        CommandResult result = parseFields(stream, conditions, true);
+        if (result == CommandResult::SUCCESS) {
+            deleteWhere(conditions);
+        }
+        return result;
     }
 
-    // SELECT ALL, HELP and QUIT do not accept arguments.
     if (stream >> token) {
         return CommandResult::UNKNOWN_COMMAND;
     }
+    if (command == "HELP") {
+        help();
+        return CommandResult::SUCCESS;
+    }
+    if (command == "QUIT") {
+        return CommandResult::QUIT;
+    }
 
-    return CommandResult::SUCCESS;
+    return CommandResult::UNKNOWN_COMMAND;
 }
 
-Database::CommandResult Database::parseField(const string& token, Record& fields) const {
+Database::CommandResult Database::parseField(string& token, Record& fields) {
     size_t position = token.find('=');
 
     if (position == string::npos) {
@@ -108,15 +112,16 @@ Database::CommandResult Database::parseField(const string& token, Record& fields
     string key = token.substr(0, position);
     string value = token.substr(position + 1);
 
-    if (!fields.emplace(key, value).second) {
+    if (fields.find(key) != fields.end()) {
         return CommandResult::DUPLICATE_KEY;
     }
+    fields[key] = value;
 
     return CommandResult::SUCCESS;
 }
 
 Database::CommandResult Database::parseFields(istringstream& stream, Record& fields,
-                                               bool requireAnd, bool stopAtSet) const {
+                                              bool requireAnd, bool stopAtSet) {
     string token;
     bool expectField = true;
 
@@ -157,74 +162,41 @@ Database::CommandResult Database::parseFields(istringstream& stream, Record& fie
     return CommandResult::SUCCESS;
 }
 
-Database::CommandResult Database::executeCommand(const Command& command) {
-    switch (command.type) {
-        case CommandType::INSERT:
-            insertRecord(command.fields);
-            break;
-        case CommandType::SELECT_ALL:
-            selectAll();
-            break;
-        case CommandType::SELECT_WHERE:
-            selectWhere(command.conditions);
-            break;
-        case CommandType::UPDATE_WHERE:
-            updateWhere(command.conditions, command.fields);
-            break;
-        case CommandType::DELETE_WHERE:
-            deleteWhere(command.conditions);
-            break;
-        case CommandType::HELP:
-            help();
-            break;
-        case CommandType::QUIT:
-            return CommandResult::QUIT;
+bool Database::matches(Record& record, Record& conditions) {
+    for (auto& condition : conditions) {
+        auto field = record.find(condition.first);
+        if (field == record.end() || field->second != condition.second) {
+            return false;
+        }
     }
-    return CommandResult::SUCCESS;
+    return true;
 }
 
-Database::IndexList Database::findMatchingIndexes(const Record& conditions) const {
-    IndexList found_indexes;
-    if (conditions.empty()) {
-        return found_indexes;
-    }
-
+vector<size_t> Database::findMatchingIndexes(Record& conditions) {
+    vector<size_t> indexes;
     for (size_t index = 0; index < m_records.size(); ++index) {
-        const auto& record = m_records[index];
-        bool found = true;
-
-        for (const auto& condition : conditions) {
-            auto field = record.find(condition.first);
-            if (field == record.end() || field->second != condition.second) {
-                found = false;
-                break;
-            }
-        }
-
-        if (found) {
-            found_indexes.push_back(index);
+        if (matches(m_records[index], conditions)) {
+            indexes.push_back(index);
         }
     }
-    return found_indexes;
+    return indexes;
 }
 
-void Database::insertRecord(const Record& record) {
-    m_records.push_back(record);
-}
-
-void Database::selectAll() const {
+void Database::selectAll() {
     if (m_records.empty()) {
         cout << "The table is empty.\n";
         return;
     }
 
-    IndexList indexes(m_records.size());
-    iota(indexes.begin(), indexes.end(), size_t(0));
+    vector<size_t> indexes;
+    for (size_t index = 0; index < m_records.size(); ++index) {
+        indexes.push_back(index);
+    }
     printRecords(indexes);
 }
 
-void Database::selectWhere(const Record& conditions) const {
-    IndexList indexes = findMatchingIndexes(conditions);
+void Database::selectWhere(Record& conditions) {
+    vector<size_t> indexes = findMatchingIndexes(conditions);
     if (indexes.empty()) {
         cout << "No matching records found.\n";
         return;
@@ -234,64 +206,62 @@ void Database::selectWhere(const Record& conditions) const {
     cout << indexes.size() << " record(s) found.\n";
 }
 
-void Database::updateWhere(const Record& conditions, const Record& changes) {
-    IndexList indexes = findMatchingIndexes(conditions);
-
-    for (auto index : indexes) {
-        for (const auto& change : changes) {
-            m_records[index][change.first] = change.second;
+void Database::updateWhere(Record& conditions, Record& changes) {
+    size_t updated = 0;
+    for (auto& record : m_records) {
+        if (matches(record, conditions)) {
+            for (auto& change : changes) {
+                record[change.first] = change.second;
+            }
+            ++updated;
         }
     }
-    cout << indexes.size() << " record(s) updated.\n";
+    cout << updated << " record(s) updated.\n";
 }
 
-void Database::deleteWhere(const Record& conditions) {
-    IndexList indexes = findMatchingIndexes(conditions);
-    // Compact surviving records once, preserving their order.
-    size_t nextMatch = 0;
-    size_t write = 0;
-    for (size_t read = 0; read < m_records.size(); ++read) {
-        if (nextMatch < indexes.size() && indexes[nextMatch] == read) {
-            ++nextMatch;
+void Database::deleteWhere(Record& conditions) {
+    size_t kept = 0;
+    for (size_t index = 0; index < m_records.size(); ++index) {
+        if (matches(m_records[index], conditions)) {
             continue;
         }
-        if (write != read) {
-            m_records[write] = move(m_records[read]);
+        if (kept != index) {
+            m_records[kept] = move(m_records[index]);
         }
-        ++write;
+        ++kept;
     }
-    m_records.erase(m_records.begin() + write, m_records.end());
-    cout << indexes.size() << " record(s) deleted.\n";
+    size_t deleted = m_records.size() - kept;
+    m_records.resize(kept);
+    cout << deleted << " record(s) deleted.\n";
 }
 
-void Database::printRecords(const IndexList& indexes) const {
-    // Collect column names and calculate their display widths.
+void Database::printRecords(vector<size_t>& indexes) {
     map<string, size_t> columns;
     for (auto index : indexes) {
-        for (const auto& field : m_records[index]) {
-            size_t& width = columns[field.first];
-            width = max(width, max(field.first.size(), field.second.size()));
+        for (auto& field : m_records[index]) {
+            size_t width = max(field.first.size(), field.second.size()) + 2;
+            size_t& columnWidth = columns[field.first];
+            columnWidth = max(columnWidth, max(size_t(15), width));
         }
     }
 
-    for (const auto& column : columns) {
-        cout << left << setw(static_cast<int>(max(size_t(15), column.second + 2)))
-             << column.first;
+    for (auto& column : columns) {
+        cout << left << setw(static_cast<int>(column.second)) << column.first;
     }
     cout << '\n';
 
     for (auto index : indexes) {
-        const auto& record = m_records[index];
-        for (const auto& column : columns) {
+        Record& record = m_records[index];
+        for (auto& column : columns) {
             auto field = record.find(column.first);
-            cout << left << setw(static_cast<int>(max(size_t(15), column.second + 2)))
+            cout << left << setw(static_cast<int>(column.second))
                  << (field != record.end() ? field->second : "-");
         }
         cout << '\n';
     }
 }
 
-void Database::help() const {
+void Database::help() {
     cout << "\nAvailable commands:\n";
     cout << "INSERT key=value ... - Insert a new record\n";
     cout << "SELECT ALL - Display all records\n";
@@ -303,9 +273,8 @@ void Database::help() const {
     cout << "\nExample:\nINSERT name=John age=21 city=Baku\n\n";
 }
 
-// Escape delimiters so existing valid input can be saved without data loss.
 namespace {
-string encode(const string& value) {
+string encode(string value) {
     string result;
     for (char ch : value) {
         if (ch == '\\' || ch == ';' || ch == '=') result += '\\';
@@ -315,14 +284,14 @@ string encode(const string& value) {
 }
 }
 
-bool Database::saveTable(const string& path) const {
-    const string temporary = path + ".tmp";
+bool Database::saveTable(string path) {
+    string temporary = path + ".tmp";
     ofstream file(temporary, ios::binary | ios::trunc);
     if (!file) return false;
 
-    for (const auto& record : m_records) {
+    for (auto& record : m_records) {
         bool first = true;
-        for (const auto& field : record) {
+        for (auto& field : record) {
             if (!first) file << ';';
             file << encode(field.first) << '=' << encode(field.second);
             first = false;
@@ -343,7 +312,7 @@ bool Database::saveTable(const string& path) const {
     return replaced;
 }
 
-bool Database::loadTable(const string& path) {
+bool Database::loadTable(string path) {
     ifstream file(path, ios::binary);
     if (!file) return false;
 
@@ -389,7 +358,7 @@ bool Database::loadTable(const string& path) {
 int main() {
     Database database;
     string userInput;
-    const string path = "table.txt";
+    string path = "table.txt";
     struct stat info;
     if (stat(path.c_str(), &info) == 0) {
         if (!database.loadTable(path)) {

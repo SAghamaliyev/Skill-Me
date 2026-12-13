@@ -7,14 +7,14 @@ A small C++11 in-memory database developed for the Skill-Me DSA internship. Reco
 Requires a C++11-compatible compiler (GCC or MinGW).
 
 ```bash
-g++ -std=c++11 -Wall -Wextra -Wpedantic task1.cpp -o datavault
+g++ -std=c++11 -Wall -Wextra -Wpedantic task2.cpp -o datavault
 ./datavault
 ```
 
 On Windows PowerShell:
 
 ```powershell
-g++ -std=c++11 -Wall -Wextra -Wpedantic task1.cpp -o datavault.exe
+g++ -std=c++11 -Wall -Wextra -Wpedantic task2.cpp -o datavault.exe
 .\datavault.exe
 ```
 
@@ -57,22 +57,4 @@ age=23;city=Baku;name=John
 age=21;city=Baku;name=Asha
 ```
 
-The file is plain text. Backslash, semicolon and equals sign inside fields are escaped with a backslash (`\\`, `\;`, `\=`). For example, a value `A;B` is stored as `A\;B`. An empty table is represented by an empty file. Loading replaces the table only after the whole file has been validated. If startup loading fails, the program exits without overwriting the original file. Saving writes to `table.txt.tmp` before replacing the existing save; on failure QUIT reports an error and leaves the session open for retry. This is a local, single-process database, not a concurrent or crash-durable storage system.
-
-## Architecture
-
-- `task1.h`: Database class, command types, Command struct and method declarations.
-- `task1.cpp`: parser, command execution, record storage and persistence, table output, main loop.
-- `test.py`: automated regression tests (optional; Python 3 and g++ required).
-
-`processCommand()` validates the input through `parseCommand()` before calling `executeCommand()`. `findMatchingIndexes()` is shared by SELECT, UPDATE and DELETE. DELETE compacts the vector and erases its unused tail, preserving the relative order of surviving records. UPDATE changes maps in place. SELECT ALL and SELECT WHERE share `printRecords()`.
-
-For n records, k conditions and at most m fields per record, filtering costs O(n k log m), ignoring string comparison costs. Deletion adds a linear compaction pass and uses O(n) auxiliary index storage in the worst case.
-
-## Tests
-
-```bash
-python test.py
-```
-
-The tests compile the program with strict warnings and use isolated temporary directories. They cover Week 1 commands, SELECT/UPDATE/DELETE, AND conditions, malformed commands, no matches, restart persistence, empty tables, escaping, malformed save files and failed saves.
+The file is plain text. Backslash, semicolon and equals sign inside fields are escaped with a backslash (`\\`, `\;`, `\=`). For example, a value `A;B` is stored as `A\;B`. An empty table is represented by an empty file. If the file is invalid, the program reports the error and exits. Saving writes to `table.txt.tmp` before replacing the save. If saving fails, the session stays open so you can retry QUIT.
